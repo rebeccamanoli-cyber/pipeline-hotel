@@ -120,8 +120,6 @@
   .entete-texte, .meteo { z-index: 2; }
   .entete-texte { position: relative; max-width: 420px; }
   .entete h1 { font-size: 52px; }
-  .lien-app1 { display: inline-block; margin: 0 0 12px; padding: 8px 16px; font-size: 13px; font-weight: 700; color: #2B2A33; background: #fff; text-decoration: none; border-radius: 999px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
-  .lien-app1:hover, .lien-app1:focus-visible { background: #fff; }
   .entete .sous-titre { color: #5F5A55; }
   /* Une petite carte « météo » en verre dépoli */
   .meteo { position: absolute; right: 22px; top: 22px; display: flex; gap: 6px; padding: 6px; border-radius: 22px;
@@ -156,11 +154,23 @@
   .titre-test { font-size: 18px; margin: 28px 0 6px; }
   .score { display: inline-block; background: #1F1F21; color: #fff; border-radius: 999px; padding: 8px 18px; font-weight: 600; margin: 6px 0 0; }
   #tableau-reference td:nth-child(3), #tableau-reference td:nth-child(4) { overflow-wrap: anywhere; }
+  /* Tableau final : le mail au fournisseur */
+  .bouton-simple { display: block; margin-top: 8px; background: #fff; color: var(--encre); border: 1px solid #DDD6CE; border-radius: 999px;
+                   padding: 5px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .bouton-simple:hover { border-color: var(--orange-2); }
+  .ligne-mail td { background: #FBF7F2; }
+  .panneau-mail { display: flex; flex-direction: column; gap: 6px; padding: 6px 4px; max-width: 760px; }
+  .panneau-mail label { margin: 6px 0 0; font-size: 14px; }
+  .panneau-mail input, .panneau-mail textarea { box-sizing: border-box; width: 100%; padding: 10px 14px; font: inherit; font-size: 15px;
+       border: 1px solid #E2DDD7; border-radius: 14px; background: #fff; color: var(--encre); }
+  .panneau-mail textarea { resize: vertical; line-height: 1.45; }
+  .mail-boutons { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+  .mail-boutons .bouton-simple { display: inline-block; margin: 0; }
+  a.bouton { text-decoration: none; }
 </style>
 </head>
 <body>
 <main>
-  <a class="lien-app1" href="https://alexandre-manzanilla.github.io/exercice_brevet_trio/" target="_blank" rel="noopener">Application 1</a>
   <!-- L'en-tête : un paysage d'hiver dessiné en code (SVG, aucune image à charger), le titre posé dessus, et de la neige qui tombe -->
   <header class="entete">
     <svg class="paysage" viewBox="0 -140 880 440" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><defs>
@@ -837,6 +847,82 @@
     liste.appendChild(element);
   }
 
+  // 7e. NOUVEAU : préparer un mail au fournisseur quand sa facture a un problème.
+  // On ne parle que des problèmes qui viennent de la facture elle-même (les montants et le QR code),
+  // pas de ceux qui pourraient venir de notre lecture (une information « non trouvée »).
+  function chf(nombre, devise) {
+    return (devise || "CHF") + " " + Number(nombre).toLocaleString("de-CH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function dateSuisse(date) {
+    const m = String(date || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? m[3] + "." + m[2] + "." + m[1] : date;
+  }
+  function problemesPourFournisseur(doc) {
+    const f = doc.facture, qr = doc.qr, liste = [];
+    if (doc.decision !== "facture" || !f) return liste;
+    const devise = f.devise || (qr && qr.devise) || "CHF";
+    if (!vide(f.montant_ht) && !vide(f.tva) && !vide(f.montant_ttc) && !presqueEgal(f.montant_ht + f.tva, f.montant_ttc, 0.05)) {
+      liste.push("Le total hors TVA (" + chf(f.montant_ht, devise) + ") plus la TVA (" + chf(f.tva, devise) + ") donne " +
+        chf(f.montant_ht + f.tva, devise) + ", alors que le total à payer indiqué est de " + chf(f.montant_ttc, devise) + ".");
+    }
+    if (qr && vide(qr.montant)) {
+      liste.push("Le montant n’est pas indiqué dans la section paiement (QR-facture).");
+    } else if (qr && !vide(f.montant_ttc) && !presqueEgal(parseFloat(qr.montant), f.montant_ttc, 0.005)) {
+      liste.push("Le montant indiqué dans la section paiement (QR-facture), " + chf(qr.montant, qr.devise) +
+        ", ne correspond pas au total de la facture, " + chf(f.montant_ttc, devise) + ".");
+    }
+    if (qr && !vide(f.devise) && !vide(qr.devise) && f.devise.toUpperCase() !== qr.devise.toUpperCase()) {
+      liste.push("La monnaie de la section paiement (" + qr.devise + ") n’est pas celle de la facture (" + f.devise + ").");
+    }
+    if ((doc.problemes || []).includes("aucun QR code trouvé")) {
+      liste.push("La facture ne contient pas de section paiement avec QR-facture.");
+    }
+    return liste;
+  }
+  function brouillonMail(doc, problemes) {
+    const f = doc.facture;
+    const numero = vide(f.numero) ? "" : " n° " + f.numero;
+    const date = vide(f.date) ? "" : " du " + dateSuisse(f.date);
+    return {
+      objet: "Votre facture" + numero + date + " : demande de facture corrigée",
+      texte: "Bonjour,\n\n" +
+        "Nous avons bien reçu votre facture" + numero + date + ".\n\n" +
+        (problemes.length > 1 ? "En la contrôlant, nous avons relevé les points suivants :\n" : "En la contrôlant, nous avons relevé le point suivant :\n") +
+        problemes.map(function (p) { return "- " + p; }).join("\n") + "\n\n" +
+        "Pour que nous puissions la payer, merci de nous envoyer une facture corrigée.\n\n" +
+        "Avec nos meilleures salutations,\n\n" +
+        "Hôtel Les Mélèzes SA\nComptabilité"
+    };
+  }
+  // Le panneau du mail : il s'ouvre sous la ligne du document. Rien n'est envoyé :
+  // « Ouvrir dans ma messagerie » prépare un brouillon, et c'est vous qui appuyez sur Envoyer.
+  function panneauMail(doc, problemes) {
+    const brouillon = brouillonMail(doc, problemes);
+    const panneau = document.createElement("div");
+    panneau.className = "panneau-mail";
+    panneau.innerHTML =
+      "<p class='aide'>Ce mail n’est pas envoyé. Vérifiez d’abord le problème sur le PDF, relisez le mail, ajoutez l’adresse du fournisseur, puis ouvrez-le dans votre messagerie : c’est vous qui appuyez sur Envoyer.</p>" +
+      "<label>À</label><input type='email' class='mail-a' placeholder='adresse e-mail du fournisseur'>" +
+      "<label>Objet</label><input type='text' class='mail-objet'>" +
+      "<label>Message</label><textarea class='mail-texte' rows='15'></textarea>" +
+      "<p class='mail-boutons'><a class='bouton mail-ouvrir'>Ouvrir dans ma messagerie</a> <button type='button' class='bouton-simple mail-copier'>Copier le message</button></p>";
+    const a = panneau.querySelector(".mail-a"), objet = panneau.querySelector(".mail-objet"), texte = panneau.querySelector(".mail-texte");
+    const ouvrir = panneau.querySelector(".mail-ouvrir");
+    objet.value = brouillon.objet;
+    texte.value = brouillon.texte;
+    function mettreAJourLien() {
+      ouvrir.href = "mailto:" + encodeURIComponent(a.value.trim()).replace(/%40/g, "@") + "?subject=" + encodeURIComponent(objet.value) + "&body=" + encodeURIComponent(texte.value.replace(/\r?\n/g, "\r\n"));
+    }
+    for (const champ of [a, objet, texte]) champ.addEventListener("input", mettreAJourLien);
+    mettreAJourLien();
+    const copier = panneau.querySelector(".mail-copier");
+    copier.addEventListener("click", async function () {
+      try { await navigator.clipboard.writeText("Objet : " + objet.value + "\n\n" + texte.value); copier.textContent = "Message copié"; }
+      catch (e) { texte.select(); copier.textContent = "Sélectionné : faites Ctrl+C"; }
+    });
+    return panneau;
+  }
+
   // 7d. Construire le tableau final : une ligne et une fiche par document.
   function afficherTableauFinal(documents) {
     lignesFinal.innerHTML = "";
@@ -869,6 +955,32 @@
       etiquette.textContent = statut;
       caseStatut.appendChild(etiquette);
       ligne.appendChild(caseStatut);
+
+      // NOUVEAU : un bouton « Préparer un mail » si la facture elle-même a un problème.
+      const problemes = problemesPourFournisseur(doc);
+      let ligneMail = null;
+      if (problemes.length) {
+        const boutonMail = document.createElement("button");
+        boutonMail.type = "button";
+        boutonMail.className = "bouton-simple";
+        boutonMail.textContent = "✉ Préparer un mail";
+        caseStatut.appendChild(boutonMail);
+        boutonMail.addEventListener("click", function () {
+          if (!ligneMail) {
+            ligneMail = document.createElement("tr");
+            ligneMail.className = "ligne-mail";
+            const caseMail = document.createElement("td");
+            caseMail.colSpan = 6;
+            caseMail.appendChild(panneauMail(doc, problemes));
+            ligneMail.appendChild(caseMail);
+            ligne.after(ligneMail);
+            boutonMail.textContent = "✉ Fermer le mail";
+          } else {
+            ligneMail.hidden = !ligneMail.hidden;
+            boutonMail.textContent = ligneMail.hidden ? "✉ Préparer un mail" : "✉ Fermer le mail";
+          }
+        });
+      }
 
       // La fiche détaillée, qui s'ouvre d'un clic.
       const caseFiche = document.createElement("td");
